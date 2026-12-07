@@ -44,29 +44,6 @@ _REPEATED_CHAR_RE: Final[re.Pattern[str]] = re.compile(r"(.)\1{2}")
 _REPEATED_PATTERN_RE: Final[re.Pattern[str]] = re.compile(r"(.{2,4})\1{2}")
 _STRIP_EDGE_CHARS: Final[str] = "0123456789!@#$%^&*()_+-=[]{}|;:,.<>?/~` "
 
-_CHARACTER_CLASS_CHECKS: Final[tuple[tuple[str, str, str], ...]] = (
-    (
-        "uppercase",
-        "No uppercase letters found.",
-        "Add at least one uppercase letter (A-Z).",
-    ),
-    (
-        "lowercase",
-        "No lowercase letters found.",
-        "Add at least one lowercase letter (a-z).",
-    ),
-    (
-        "digits",
-        "No numbers found.",
-        "Add at least one number (0-9).",
-    ),
-    (
-        "symbols",
-        "No special symbols found.",
-        "Add symbols like !@#$%^&* for extra strength.",
-    ),
-)
-
 _TIME_UNITS: Final[tuple[tuple[float, str], ...]] = (
     (1.0, "Instantly"),
     (60.0, "seconds"),
@@ -136,10 +113,45 @@ def _shannon_from_counts(counts: Counter[str], length: int) -> float:
     if length == 0 or len(counts) <= 1:
         return 0.0
     inv_len = 1.0 / length
+    log2 = math.log2
     bits_per_char = -sum(
-        (count * inv_len) * math.log2(count * inv_len) for count in counts.values()
+        (count * inv_len) * log2(count * inv_len) for count in counts.values()
     )
     return round(length * bits_per_char, 2)
+
+
+def _has_sequential_lower(lower: str) -> bool:
+    """Check pre-lowercased string for 4+ forward or reverse sequential chars."""
+    if len(lower) < SEQUENTIAL_WINDOW_SIZE:
+        return False
+    chunks = SEQUENTIAL_CHUNKS
+    limit = len(lower) - SEQUENTIAL_WINDOW_SIZE + 1
+    for idx in range(limit):
+        if lower[idx : idx + SEQUENTIAL_WINDOW_SIZE] in chunks:
+            return True
+    return False
+
+
+def _is_common_lower(lower: str) -> tuple[bool, bool]:
+    """Check pre-lowercased string against common passwords, leetspeak, and base words."""
+    if not lower:
+        return False, False
+    if lower in COMMON_PASSWORDS:
+        return True, False
+
+    normalized = lower.translate(LEETSPEAK_TABLE)
+    if normalized in COMMON_PASSWORDS:
+        return True, False
+
+    stripped = lower.strip(_STRIP_EDGE_CHARS)
+    if len(stripped) >= 4:
+        if (
+            stripped in COMMON_PASSWORDS
+            or stripped.translate(LEETSPEAK_TABLE) in COMMON_PASSWORDS
+        ):
+            return False, True
+
+    return False, False
 
 
 def calculate_entropy(password: str) -> float:
@@ -167,16 +179,7 @@ def calculate_shannon_entropy(password: str) -> float:
 def has_sequential_chars(password: str) -> bool:
     """Return True if password contains 4+ forward or reverse sequential chars."""
     _validate_password_input(password, allow_empty=True)
-    if len(password) < SEQUENTIAL_WINDOW_SIZE:
-        return False
-
-    lower = password.lower()
-    chunks = SEQUENTIAL_CHUNKS
-    limit = len(lower) - SEQUENTIAL_WINDOW_SIZE + 1
-    for i in range(limit):
-        if lower[i : i + SEQUENTIAL_WINDOW_SIZE] in chunks:
-            return True
-    return False
+    return _has_sequential_lower(password.lower())
 
 
 def has_repeated_chars(password: str) -> bool:
@@ -202,25 +205,7 @@ def is_common_password(password: str) -> tuple[bool, bool]:
         Tuple of ``(exact_or_leet_match, base_word_match)``.
     """
     _validate_password_input(password, allow_empty=True)
-    lower = password.lower()
-    if not lower:
-        return False, False
-
-    if lower in COMMON_PASSWORDS:
-        return True, False
-
-    normalized = lower.translate(LEETSPEAK_TABLE)
-    if normalized in COMMON_PASSWORDS:
-        return True, False
-
-    # Strip edge digits/symbols BEFORE leetspeak normalization so suffixes like "2026!"
-    # are cleanly removed before checking the underlying word (e.g. "P@ssw0rd2026!").
-    stripped = lower.strip(_STRIP_EDGE_CHARS)
-    if len(stripped) >= 4:
-        if stripped in COMMON_PASSWORDS or stripped.translate(LEETSPEAK_TABLE) in COMMON_PASSWORDS:
-            return False, True
-
-    return False, False
+    return _is_common_lower(password.lower())
 
 
 def estimate_crack_time(
@@ -277,9 +262,33 @@ def _score_character_variety(
     suggestions: list[str],
 ) -> int:
     """Compute character variety contribution (0-40 points) and record feedback."""
-    score = sum(char_types.values()) * VARIETY_POINTS_PER_CLASS
-    for key, issue_msg, suggestion_msg in _CHARACTER_CLASS_CHECKS:
-        if not char_types[key]:  # type: ignore[literal-required]
+    checks = (
+        (
+            char_types["uppercase"],
+            "No uppercase letters found.",
+            "Add at least one uppercase letter (A-Z).",
+        ),
+        (
+            char_types["lowercase"],
+            "No lowercase letters found.",
+            "Add at least one lowercase letter (a-z).",
+        ),
+        (
+            char_types["digits"],
+            "No numbers found.",
+            "Add at least one number (0-9).",
+        ),
+        (
+            char_types["symbols"],
+            "No special symbols found.",
+            "Add symbols like !@#$%^&* for extra strength.",
+        ),
+    )
+    score = 0
+    for present, issue_msg, suggestion_msg in checks:
+        if present:
+            score += VARIETY_POINTS_PER_CLASS
+        else:
             issues.append(issue_msg)
             suggestions.append(suggestion_msg)
     return score
@@ -287,6 +296,7 @@ def _score_character_variety(
 
 def _apply_pattern_penalties(
     password: str,
+    lower: str,
     score: int,
     *,
     exact_common: bool,
@@ -304,12 +314,12 @@ def _apply_pattern_penalties(
         suggestions.append("Avoid building passwords around common words or years.")
         score = min(score, COMMON_BASE_SCORE_CAP)
 
-    if has_sequential_chars(password):
+    if _has_sequential_lower(lower):
         issues.append("Contains a sequential pattern (e.g. 'abcd', '1234', '4321').")
         suggestions.append("Avoid sequential characters from keyboard or alphabet.")
         score -= SEQUENTIAL_PENALTY
 
-    if _REPEATED_CHAR_RE.search(password) is not None:
+    if len(password) >= 3 and _REPEATED_CHAR_RE.search(password) is not None:
         issues.append("Contains repeated characters (e.g. 'aaa', '111').")
         suggestions.append("Avoid repeating the same character multiple times.")
         score -= REPEATED_PENALTY
@@ -352,12 +362,13 @@ def analyze_password(password: str) -> AnalysisResult:
     _validate_password_input(password, allow_empty=False)
 
     length = len(password)
+    lower = password.lower()
     counts = Counter(password)
     char_types = _classify_counts(counts)
     pool_size = _pool_size_from_breakdown(char_types)
     entropy = round(length * math.log2(pool_size), 2) if pool_size else 0.0
     shannon_entropy = _shannon_from_counts(counts, length)
-    exact_common, base_common = is_common_password(password)
+    exact_common, base_common = _is_common_lower(lower)
 
     issues: list[str] = []
     suggestions: list[str] = []
@@ -369,6 +380,7 @@ def analyze_password(password: str) -> AnalysisResult:
 
     score = _apply_pattern_penalties(
         password,
+        lower,
         score,
         exact_common=exact_common,
         base_common=base_common,

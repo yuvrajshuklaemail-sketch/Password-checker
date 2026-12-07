@@ -88,10 +88,7 @@ def ask_int(
             )
             continue
         if value < minimum or value > maximum:
-            print_error(
-                f"Value must be between {minimum} and {maximum}.",
-                config,
-            )
+            print_error(f"Value must be between {minimum} and {maximum}.", config)
             continue
         return value
 
@@ -236,29 +233,7 @@ def run_interactive(
             print_error("Invalid choice. Please enter 0, 1, 2, or 3.", cfg)
 
 
-def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="password-checker",
-        description="Analyze password strength and generate cryptographically secure passwords or passphrases.",
-    )
-    parser.add_argument(
-        "--no-color",
-        action="store_true",
-        help="Disable ANSI color output (also honored via NO_COLOR env var).",
-    )
-    parser.add_argument(
-        "--plain",
-        action="store_true",
-        help="Use plain ASCII screen-reader-friendly output with no colors or box art.",
-    )
-    parser.add_argument(
-        "--show-input",
-        action="store_true",
-        help="Echo typed password in interactive mode instead of hiding it.",
-    )
-
-    subparsers = parser.add_subparsers(dest="command")
-
+def _add_check_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     check_cmd = subparsers.add_parser(
         "check",
         help="Analyze a password's strength from stdin or a secure prompt.",
@@ -268,13 +243,10 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Read password from standard input (strips trailing newline only).",
     )
-    check_cmd.add_argument(
-        "--json",
-        action="store_true",
-        dest="as_json",
-        help="Output structured JSON.",
-    )
+    check_cmd.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
 
+
+def _add_generate_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     gen_cmd = subparsers.add_parser(
         "generate",
         help="Generate a cryptographically secure random password.",
@@ -295,13 +267,12 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Exclude visually ambiguous characters (0, O, 1, l, I).",
     )
-    gen_cmd.add_argument(
-        "--json",
-        action="store_true",
-        dest="as_json",
-        help="Output structured JSON.",
-    )
+    gen_cmd.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
 
+
+def _add_passphrase_parser(
+    subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
+) -> None:
     phrase_cmd = subparsers.add_parser(
         "passphrase",
         help="Generate a memorable XKCD-style passphrase.",
@@ -325,13 +296,34 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Allow duplicate words in the generated passphrase.",
     )
-    phrase_cmd.add_argument(
-        "--json",
+    phrase_cmd.add_argument("--json", action="store_true", dest="as_json", help="Output JSON.")
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="password-checker",
+        description="Analyze password strength and generate cryptographically secure passwords or passphrases.",
+    )
+    parser.add_argument(
+        "--no-color",
         action="store_true",
-        dest="as_json",
-        help="Output structured JSON.",
+        help="Disable ANSI color output (also honored via NO_COLOR env var).",
+    )
+    parser.add_argument(
+        "--plain",
+        action="store_true",
+        help="Use plain ASCII screen-reader-friendly output with no colors or box art.",
+    )
+    parser.add_argument(
+        "--show-input",
+        action="store_true",
+        help="Echo typed password in interactive mode instead of hiding it.",
     )
 
+    subparsers = parser.add_subparsers(dest="command")
+    _add_check_parser(subparsers)
+    _add_generate_parser(subparsers)
+    _add_passphrase_parser(subparsers)
     return parser
 
 
@@ -371,14 +363,10 @@ def _run_generate_subcommand(args: argparse.Namespace, config: DisplayConfig) ->
         return 1
 
     if args.as_json:
-        payload = {"password": password, "analysis": result}
-        print(json.dumps(payload, indent=2), file=config.stream)
+        print(json.dumps({"password": password, "analysis": result}, indent=2), file=config.stream)
     else:
         print_generated_password(password, config=config)
-        print_info(
-            f"Score: {result['score']}/100 ({result['strength']})",
-            config,
-        )
+        print_info(f"Score: {result['score']}/100 ({result['strength']})", config)
     return 0
 
 
@@ -395,14 +383,13 @@ def _run_passphrase_subcommand(args: argparse.Namespace, config: DisplayConfig) 
         return 1
 
     if args.as_json:
-        payload = {"passphrase": passphrase, "analysis": result}
-        print(json.dumps(payload, indent=2), file=config.stream)
+        print(
+            json.dumps({"passphrase": passphrase, "analysis": result}, indent=2),
+            file=config.stream,
+        )
     else:
         print_generated_password(passphrase, label="Generated Passphrase", config=config)
-        print_info(
-            f"Score: {result['score']}/100 ({result['strength']})",
-            config,
-        )
+        print_info(f"Score: {result['score']}/100 ({result['strength']})", config)
     return 0
 
 

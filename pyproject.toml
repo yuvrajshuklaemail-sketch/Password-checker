@@ -19,6 +19,9 @@ dev = [
 [project.scripts]
 password-checker = "src.cli:main"
 
+[tool.vercel]
+entrypoint = "server:app"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-v"

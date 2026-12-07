@@ -1,6 +1,10 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "outputDirectory": "public",
+  "functions": {
+    "server.py": {
+      "excludeFiles": "{tests/**,**/__pycache__/**,**/*.pyc}"
+    }
+  },
   "headers": [
     {
       "source": "/(.*)",

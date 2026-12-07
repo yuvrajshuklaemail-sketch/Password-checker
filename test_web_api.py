@@ -1,25 +1,23 @@
-"""Integration tests for Vercel serverless API handlers and local HTTP server."""
+"""Integration tests for Vercel Python WSGI entrypoint, static caching, gzip, and JSON API."""
 
 from __future__ import annotations
 
+import gzip
 import json
 import threading
 import unittest
 from http.client import HTTPConnection
-from http.server import ThreadingHTTPServer
 from typing import Any
+from wsgiref.simple_server import WSGIServer
 
-import api.analyze as api_analyze
-import api.generate as api_generate
-import api.health as api_health
-import api.passphrase as api_passphrase
+import server as server_module
 from server import create_server
 from src.models import AMBIGUOUS_CHARS
 from src.web_api import MAX_REQUEST_BODY_BYTES
 
 
 class TestLocalServerAndWebAPI(unittest.TestCase):
-    server: ThreadingHTTPServer
+    server: WSGIServer
     thread: threading.Thread
     port: int
 
@@ -56,26 +54,72 @@ class TestLocalServerAndWebAPI(unittest.TestCase):
         finally:
             conn.close()
 
-    def _post_json(self, path: str, payload: dict[str, Any]) -> tuple[int, dict[str, str], dict[str, Any]]:
+    def _post_json(
+        self, path: str, payload: dict[str, Any]
+    ) -> tuple[int, dict[str, str], dict[str, Any]]:
         raw = json.dumps(payload).encode("utf-8")
         status, headers, data = self._request("POST", path, body=raw)
         return status, headers, json.loads(data.decode("utf-8"))
 
-    def test_static_frontend_served_at_root(self) -> None:
-        """GET / returns the accessible HTML frontend with security headers."""
+    def test_vercel_wsgi_entrypoint_exported(self) -> None:
+        """server.py exports top-level WSGI `app` and `application` callables for Vercel."""
+        self.assertTrue(callable(server_module.app))
+        self.assertIs(server_module.application, server_module.app)
+
+    def test_static_frontend_caching_etag_and_gzip(self) -> None:
+        """Static assets support ETag/304 Not Modified, gzip compression, HEAD, and security headers."""
         status, headers, data = self._request("GET", "/")
         self.assertEqual(status, 200)
         self.assertIn(b"Password Strength Checker", data)
         self.assertEqual(headers.get("x-content-type-options"), "nosniff")
         self.assertEqual(headers.get("x-frame-options"), "DENY")
+        self.assertIn("default-src 'self'", headers.get("content-security-policy", ""))
+        etag = headers.get("etag")
+        self.assertIsNotNone(etag)
+
+        # Conditional GET with matching ETag returns 304 Not Modified.
+        status_304, _, body_304 = self._request("GET", "/", headers={"If-None-Match": etag or ""})
+        self.assertEqual(status_304, 304)
+        self.assertEqual(body_304, b"")
+
+        # Gzip compression reduces payload size and decompresses cleanly.
+        status_gz, headers_gz, body_gz = self._request(
+            "GET", "/styles.css", headers={"Accept-Encoding": "gzip"}
+        )
+        self.assertEqual(status_gz, 200)
+        self.assertEqual(headers_gz.get("content-encoding"), "gzip")
+        self.assertEqual(headers_gz.get("vary"), "Accept-Encoding")
+        decompressed = gzip.decompress(body_gz)
+        self.assertIn(b"--bg:", decompressed)
+        self.assertLess(len(body_gz), len(decompressed))
+
+        # HEAD returns headers with empty body.
+        status_head, _, body_head = self._request("HEAD", "/app.js")
+        self.assertEqual(status_head, 200)
+        self.assertEqual(body_head, b"")
+
+    def test_static_path_traversal_and_not_found(self) -> None:
+        """Attempts to read files outside public/ or unknown endpoints return 404/405."""
+        for bad_path in ("/../server.py", "/..%2Fserver.py", "/../../etc/passwd", "/missing.js"):
+            status, _, _ = self._request("GET", bad_path)
+            self.assertEqual(status, 404)
+
+        status, _, _ = self._request("GET", "/api/does-not-exist")
+        self.assertEqual(status, 404)
+
+        status, _, _ = self._request("DELETE", "/")
+        self.assertEqual(status, 405)
 
     def test_health_endpoint(self) -> None:
-        """GET /api/health returns 200 OK with no-store header."""
+        """GET /api/health returns 200 OK with no-store header; POST returns 405."""
         status, headers, data = self._request("GET", "/api/health")
         self.assertEqual(status, 200)
         self.assertEqual(headers.get("cache-control"), "no-store, max-age=0")
         payload = json.loads(data.decode("utf-8"))
         self.assertEqual(payload["status"], "ok")
+
+        status_post, _, _ = self._request("POST", "/api/health", body=b"{}")
+        self.assertEqual(status_post, 405)
 
     def test_analyze_endpoint_strong_and_weak(self) -> None:
         """POST /api/analyze accurately scores strong and common passwords."""
@@ -141,13 +185,6 @@ class TestLocalServerAndWebAPI(unittest.TestCase):
         )
         self.assertEqual(status, 400)
         self.assertIn("control", err["error"])
-
-    def test_vercel_handler_modules_expose_base_http_handler(self) -> None:
-        """Each Vercel api/*.py module exports a valid BaseHTTPRequestHandler subclass named `handler`."""
-        from http.server import BaseHTTPRequestHandler
-
-        for mod in (api_analyze, api_generate, api_passphrase, api_health):
-            self.assertTrue(issubclass(mod.handler, BaseHTTPRequestHandler))
 
 
 if __name__ == "__main__":

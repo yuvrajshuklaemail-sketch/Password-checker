@@ -1,79 +1,31 @@
-"""Local development server mirroring Vercel's static public/ + /api/* layout."""
+"""Vercel Python WSGI entrypoint and local zero-dependency dev server."""
 
 from __future__ import annotations
 
 import os
-from functools import partial
-from http import HTTPStatus
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Final
+from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
 
-from src.web_api import (
-    EndpointFn,
-    handle_analyze,
-    handle_generate,
-    handle_health,
-    handle_passphrase,
-    read_json_body,
-    send_json,
-)
+from src.web_api import create_wsgi_app
 
 PUBLIC_DIR: Final[Path] = Path(__file__).resolve().parent / "public"
 
-_POST_ROUTES: Final[dict[str, tuple[EndpointFn, bool]]] = {
-    "/api/analyze": (handle_analyze, False),
-    "/api/generate": (handle_generate, True),
-    "/api/passphrase": (handle_passphrase, True),
-}
+# Top-level WSGI entrypoint discovered automatically by Vercel Python Runtime.
+app = create_wsgi_app(PUBLIC_DIR)
+application = app
 
 
-class LocalAppHandler(SimpleHTTPRequestHandler):
-    """Serves static files from public/ and dispatches /api/* routes identically to Vercel."""
-
-    def do_GET(self) -> None:
-        if self.path == "/api/health":
-            status_code, body = handle_health({})
-            send_json(self, status_code, body)
-            return
-        if self.path in _POST_ROUTES:
-            send_json(
-                self,
-                int(HTTPStatus.METHOD_NOT_ALLOWED),
-                {"error": "Method not allowed. Use POST."},
-            )
-            return
-        super().do_GET()
-
-    def do_POST(self) -> None:
-        route = _POST_ROUTES.get(self.path)
-        if route is None:
-            send_json(self, int(HTTPStatus.NOT_FOUND), {"error": "Endpoint not found."})
-            return
-        endpoint, allow_empty = route
-        payload, error = read_json_body(self, allow_empty=allow_empty)
-        if error is not None:
-            send_json(self, error[0], error[1])
-            return
-        assert payload is not None
-        status_code, body = endpoint(payload)
-        send_json(self, status_code, body)
-
-    def end_headers(self) -> None:
-        if not self.path.startswith("/api/"):
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("X-Frame-Options", "DENY")
-            self.send_header("Referrer-Policy", "no-referrer")
-        super().end_headers()
+class _QuietWSGIHandler(WSGIRequestHandler):
+    """Suppress default request logging to avoid leaking paths or secrets."""
 
     def log_message(self, format: str, *args: object) -> None:  # noqa: A002
         return
 
 
-def create_server(host: str = "127.0.0.1", port: int = 8000) -> ThreadingHTTPServer:
-    """Create a local ThreadingHTTPServer serving public/ and /api/*."""
-    handler_cls = partial(LocalAppHandler, directory=str(PUBLIC_DIR))
-    return ThreadingHTTPServer((host, port), handler_cls)
+def create_server(host: str = "127.0.0.1", port: int = 8000) -> WSGIServer:
+    """Create a local WSGI server running the exact same `app` deployed to Vercel."""
+    return make_server(host, port, app, handler_class=_QuietWSGIHandler)
 
 
 if __name__ == "__main__":

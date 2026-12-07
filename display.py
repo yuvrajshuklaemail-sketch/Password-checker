@@ -6,7 +6,9 @@ import os
 import re
 import sys
 from dataclasses import dataclass
-from typing import Final, Mapping, TextIO
+from typing import Final, TextIO
+
+from src.models import AnalysisResult
 
 # Matches ANSI escape sequences (CSI and OSC) to prevent terminal escape injection.
 _ANSI_ESCAPE_RE: Final[re.Pattern[str]] = re.compile(
@@ -41,13 +43,6 @@ _STRENGTH_STYLES: Final[dict[str, str]] = {
     "Strong": AnsiStyle.GREEN,
     "Very Strong": AnsiStyle.GREEN + AnsiStyle.BOLD,
 }
-
-_CHAR_TYPE_LABELS: Final[tuple[tuple[str, str], ...]] = (
-    ("Lowercase (a-z)", "lowercase"),
-    ("Uppercase (A-Z)", "uppercase"),
-    ("Digits (0-9)", "digits"),
-    ("Symbols (!@#...)", "symbols"),
-)
 
 
 @dataclass(frozen=True)
@@ -146,15 +141,33 @@ def print_menu(config: DisplayConfig | None = None) -> None:
     _rule(cfg)
 
 
+def _print_score_bar(
+    score: int,
+    strength: str,
+    strength_code: str,
+    config: DisplayConfig,
+) -> None:
+    filled = max(0, min(_SCORE_BAR_WIDTH, int(_SCORE_BAR_WIDTH * score / 100)))
+    fill_char = "#" if config.plain else "█"
+    empty_char = "-" if config.plain else "░"
+    bar = (fill_char * filled) + (empty_char * (_SCORE_BAR_WIDTH - filled))
+
+    styled_bar = _style(bar, strength_code, config)
+    styled_score = _style(f"{score}/100", strength_code, config)
+    styled_strength = _style(strength, strength_code, config)
+    _write(f"  Score      : [{styled_bar}] {styled_score}", config)
+    _write(f"  Strength   : {styled_strength}", config)
+
+
 def print_strength_result(
     password: str,
-    result: Mapping[str, object],
+    result: AnalysisResult,
     config: DisplayConfig | None = None,
 ) -> None:
     """Display the complete password strength analysis with accessible text labels."""
     cfg = _get_config(config)
-    strength = str(result["strength"])
-    score = int(result["score"])  # type: ignore[call-overload]
+    strength = result["strength"]
+    score = result["score"]
     strength_code = _STRENGTH_STYLES.get(strength, "")
     masked = mask_password(password)
 
@@ -164,50 +177,40 @@ def print_strength_result(
     _write(f"  Password   : {masked}", cfg)
     _write(f"  Length     : {result['length']} characters", cfg)
     _write(f"  Entropy    : {result['entropy']} bits (pool)", cfg)
-    if "shannon_entropy" in result:
-        _write(f"  Shannon    : {result['shannon_entropy']} bits (actual)", cfg)
-    if "crack_time_estimate" in result:
-        crack_text = sanitize_terminal_text(str(result["crack_time_estimate"]))
-        _write(f"  Crack Time : {crack_text} (at 10B guesses/sec)", cfg)
+    _write(f"  Shannon    : {result['shannon_entropy']} bits (actual)", cfg)
+    crack_text = sanitize_terminal_text(result["crack_time_estimate"])
+    _write(f"  Crack Time : {crack_text} (at 10B guesses/sec)", cfg)
     _write("", cfg)
 
-    filled = max(0, min(_SCORE_BAR_WIDTH, int(_SCORE_BAR_WIDTH * score / 100)))
-    fill_char = "#" if cfg.plain else "█"
-    empty_char = "-" if cfg.plain else "░"
-    bar = (fill_char * filled) + (empty_char * (_SCORE_BAR_WIDTH - filled))
-
-    styled_bar = _style(bar, strength_code, cfg)
-    styled_score = _style(f"{score}/100", strength_code, cfg)
-    styled_strength = _style(strength, strength_code, cfg)
-    _write(f"  Score      : [{styled_bar}] {styled_score}", cfg)
-    _write(f"  Strength   : {styled_strength}", cfg)
+    _print_score_bar(score, strength, strength_code, cfg)
     _write("", cfg)
 
     _write("  Character Types:", cfg)
     char_types = result["char_types"]
-    assert isinstance(char_types, Mapping)
-    for label, key in _CHAR_TYPE_LABELS:
-        present = bool(char_types[key])
+    rows = (
+        ("Lowercase (a-z)", char_types["lowercase"]),
+        ("Uppercase (A-Z)", char_types["uppercase"]),
+        ("Digits (0-9)", char_types["digits"]),
+        ("Symbols (!@#...)", char_types["symbols"]),
+    )
+    for label, present in rows:
         status_label = "[PASS]" if present else "[MISS]"
         status_code = AnsiStyle.GREEN if present else AnsiStyle.RED
         _write(f"    {_style(status_label, status_code, cfg)}  {label}", cfg)
 
-    issues = result["issues"]
-    assert isinstance(issues, list)
-    if issues:
+    bullet_char = "-" if cfg.plain else "•"
+    if result["issues"]:
         _write("", cfg)
         _write(_style("  Issues Found:", AnsiStyle.RED + AnsiStyle.BOLD, cfg), cfg)
-        for issue in issues:
-            bullet = _style("-", AnsiStyle.RED, cfg) if cfg.plain else _style("•", AnsiStyle.RED, cfg)
-            _write(f"    {bullet} {sanitize_terminal_text(str(issue))}", cfg)
+        for issue in result["issues"]:
+            bullet = _style(bullet_char, AnsiStyle.RED, cfg)
+            _write(f"    {bullet} {sanitize_terminal_text(issue)}", cfg)
 
-    suggestions = result["suggestions"]
-    assert isinstance(suggestions, list)
     _write("", cfg)
     _write(_style("  Suggestions:", AnsiStyle.YELLOW + AnsiStyle.BOLD, cfg), cfg)
-    for suggestion in suggestions:
-        bullet = _style("-", AnsiStyle.YELLOW, cfg) if cfg.plain else _style("•", AnsiStyle.YELLOW, cfg)
-        _write(f"    {bullet} {sanitize_terminal_text(str(suggestion))}", cfg)
+    for suggestion in result["suggestions"]:
+        bullet = _style(bullet_char, AnsiStyle.YELLOW, cfg)
+        _write(f"    {bullet} {sanitize_terminal_text(suggestion)}", cfg)
 
     _rule(cfg)
 

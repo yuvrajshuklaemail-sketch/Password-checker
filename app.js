@@ -17,20 +17,22 @@ const TIER_CLASS = {
 
 function announce(message) {
   const statusEl = document.getElementById("sr-status");
-  if (statusEl) {
-    statusEl.textContent = "";
-    window.setTimeout(() => {
-      statusEl.textContent = message;
-    }, 20);
+  if (!statusEl) {
+    return;
   }
+  statusEl.textContent = "";
+  window.setTimeout(() => {
+    statusEl.textContent = message;
+  }, 20);
 }
 
-async function postJson(url, payload) {
+async function postJson(url, payload, signal) {
   const response = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
     cache: "no-store",
+    signal,
   });
   const data = await response.json();
   if (!response.ok) {
@@ -50,62 +52,28 @@ function setError(el, message) {
 }
 
 function renderList(container, items, emptyText) {
-  container.replaceChildren();
-  if (!items || items.length === 0) {
-    const li = document.createElement("li");
-    li.textContent = emptyText;
-    container.appendChild(li);
-    return;
-  }
-  for (const item of items) {
+  const fragment = document.createDocumentFragment();
+  const entries = items && items.length > 0 ? items : [emptyText];
+  for (const item of entries) {
     const li = document.createElement("li");
     li.textContent = item;
-    container.appendChild(li);
+    fragment.appendChild(li);
   }
+  container.replaceChildren(fragment);
 }
 
-function renderAnalysis(data) {
-  const output = document.getElementById("analysis-output");
-  const tier = TIER_CLASS[data.strength] || "moderate";
-
-  const badge = document.getElementById("strength-badge");
-  badge.textContent = data.strength;
-  badge.className = `strength-badge tier-${tier}`;
-
-  document.getElementById("score-value").textContent = `${data.score} / 100`;
-
-  const bar = document.getElementById("score-bar");
-  bar.setAttribute("aria-valuenow", String(data.score));
-  bar.setAttribute("aria-valuetext", `${data.score} out of 100, ${data.strength}`);
-
-  const fill = document.getElementById("score-bar-fill");
-  fill.style.width = `${data.score}%`;
-  fill.className = `progress-fill fill-${tier}`;
-
-  document.getElementById("metric-length").textContent = `${data.length} chars`;
-  document.getElementById("metric-entropy").textContent = `${data.entropy} bits`;
-  document.getElementById("metric-shannon").textContent = `${data.shannon_entropy} bits`;
-  document.getElementById("metric-crack-time").textContent = data.crack_time_estimate;
-
-  const charList = document.getElementById("char-type-list");
-  charList.replaceChildren();
-  for (const [key, label] of CHAR_TYPE_LABELS) {
-    const present = Boolean(data.char_types && data.char_types[key]);
-    const li = document.createElement("li");
-    const pill = document.createElement("span");
-    pill.className = `pill ${present ? "pill-pass" : "pill-miss"}`;
-    pill.textContent = present ? "PASS" : "MISS";
-    const text = document.createElement("span");
-    text.textContent = label;
-    li.append(pill, text);
-    charList.appendChild(li);
+async function copyText(text, button, label) {
+  try {
+    await navigator.clipboard.writeText(text);
+    const original = button.textContent;
+    button.textContent = "Copied";
+    announce(`${label} copied to clipboard.`);
+    window.setTimeout(() => {
+      button.textContent = original;
+    }, 1500);
+  } catch {
+    announce(`Unable to copy ${label} automatically. Please copy manually.`);
   }
-
-  renderList(document.getElementById("issues-list"), data.issues, "No issues detected.");
-  renderList(document.getElementById("suggestions-list"), data.suggestions, "None.");
-
-  output.hidden = false;
-  announce(`Password strength: ${data.strength}, score ${data.score} out of 100.`);
 }
 
 function initTabs() {
@@ -134,31 +102,37 @@ function initTabs() {
       } else if (event.key === "ArrowLeft") {
         event.preventDefault();
         activateTab(tabs[(idx - 1 + tabs.length) % tabs.length]);
+      } else if (event.key === "Home") {
+        event.preventDefault();
+        activateTab(tabs[0]);
+      } else if (event.key === "End") {
+        event.preventDefault();
+        activateTab(tabs[tabs.length - 1]);
       }
     });
   }
 }
 
-async function copyText(text, button, label) {
-  try {
-    await navigator.clipboard.writeText(text);
-    const original = button.textContent;
-    button.textContent = "Copied";
-    announce(`${label} copied to clipboard.`);
-    window.setTimeout(() => {
-      button.textContent = original;
-    }, 1500);
-  } catch {
-    announce(`Unable to copy ${label} automatically. Please copy manually.`);
-  }
-}
-
-function initApp() {
-  initTabs();
-
-  // Password visibility toggle
+function initCheckPanel() {
+  const form = document.getElementById("check-form");
   const pwInput = document.getElementById("password-input");
   const toggleBtn = document.getElementById("toggle-visibility");
+  const errorEl = document.getElementById("check-error");
+  const output = document.getElementById("analysis-output");
+  const badge = document.getElementById("strength-badge");
+  const scoreValue = document.getElementById("score-value");
+  const scoreBar = document.getElementById("score-bar");
+  const scoreBarFill = document.getElementById("score-bar-fill");
+  const metricLength = document.getElementById("metric-length");
+  const metricEntropy = document.getElementById("metric-entropy");
+  const metricShannon = document.getElementById("metric-shannon");
+  const metricCrackTime = document.getElementById("metric-crack-time");
+  const charList = document.getElementById("char-type-list");
+  const issuesList = document.getElementById("issues-list");
+  const suggestionsList = document.getElementById("suggestions-list");
+
+  let activeController = null;
+
   toggleBtn.addEventListener("click", () => {
     const isHidden = pwInput.type === "password";
     pwInput.type = isHidden ? "text" : "password";
@@ -166,28 +140,81 @@ function initApp() {
     toggleBtn.setAttribute("aria-pressed", String(isHidden));
   });
 
-  // Check form
-  const checkForm = document.getElementById("check-form");
-  const checkError = document.getElementById("check-error");
-  checkForm.addEventListener("submit", async (event) => {
+  function renderAnalysis(data) {
+    const tier = TIER_CLASS[data.strength] || "moderate";
+    badge.textContent = data.strength;
+    badge.className = `strength-badge tier-${tier}`;
+    scoreValue.textContent = `${data.score} / 100`;
+
+    scoreBar.setAttribute("aria-valuenow", String(data.score));
+    scoreBar.setAttribute("aria-valuetext", `${data.score} out of 100, ${data.strength}`);
+    scoreBarFill.style.width = `${data.score}%`;
+    scoreBarFill.className = `progress-fill fill-${tier}`;
+
+    metricLength.textContent = `${data.length} chars`;
+    metricEntropy.textContent = `${data.entropy} bits`;
+    metricShannon.textContent = `${data.shannon_entropy} bits`;
+    metricCrackTime.textContent = data.crack_time_estimate;
+
+    const fragment = document.createDocumentFragment();
+    for (const [key, label] of CHAR_TYPE_LABELS) {
+      const present = Boolean(data.char_types && data.char_types[key]);
+      const li = document.createElement("li");
+      const pill = document.createElement("span");
+      pill.className = `pill ${present ? "pill-pass" : "pill-miss"}`;
+      pill.textContent = present ? "PASS" : "MISS";
+      const text = document.createElement("span");
+      text.textContent = label;
+      li.append(pill, text);
+      fragment.appendChild(li);
+    }
+    charList.replaceChildren(fragment);
+
+    renderList(issuesList, data.issues, "No issues detected.");
+    renderList(suggestionsList, data.suggestions, "None.");
+
+    output.hidden = false;
+    announce(`Password strength: ${data.strength}, score ${data.score} out of 100.`);
+  }
+
+  form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    setError(checkError, "");
+    setError(errorEl, "");
+    if (activeController) {
+      activeController.abort();
+    }
+    activeController = new AbortController();
+    form.setAttribute("aria-busy", "true");
     try {
-      const data = await postJson("/api/analyze", { password: pwInput.value });
+      const data = await postJson("/api/analyze", { password: pwInput.value }, activeController.signal);
       renderAnalysis(data);
     } catch (err) {
-      setError(checkError, err.message);
+      if (err.name !== "AbortError") {
+        setError(errorEl, err.message);
+      }
+    } finally {
+      form.removeAttribute("aria-busy");
     }
   });
+}
 
-  // Sync range & number inputs
+function initGeneratePanel() {
+  const form = document.getElementById("generate-form");
+  const submitBtn = form.querySelector('button[type="submit"]');
   const rangeInput = document.getElementById("gen-length");
   const numInput = document.getElementById("gen-length-number");
   const readout = document.getElementById("gen-length-readout");
+  const errorEl = document.getElementById("generate-error");
+  const output = document.getElementById("generated-output");
+  const secretEl = document.getElementById("generated-password");
+  const metaEl = document.getElementById("generated-meta");
+  const copyBtn = document.getElementById("copy-password-btn");
+
   rangeInput.addEventListener("input", () => {
     numInput.value = rangeInput.value;
     readout.textContent = rangeInput.value;
   });
+
   numInput.addEventListener("input", () => {
     const parsed = Number.parseInt(numInput.value, 10);
     if (!Number.isNaN(parsed)) {
@@ -196,72 +223,80 @@ function initApp() {
     }
   });
 
-  // Generate password form
-  const genForm = document.getElementById("generate-form");
-  const genError = document.getElementById("generate-error");
-  const genOutput = document.getElementById("generated-output");
-  const genSecret = document.getElementById("generated-password");
-  const genMeta = document.getElementById("generated-meta");
-  const copyPwBtn = document.getElementById("copy-password-btn");
-
-  genForm.addEventListener("submit", async (event) => {
+  form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    setError(genError, "");
+    setError(errorEl, "");
+    submitBtn.disabled = true;
+    form.setAttribute("aria-busy", "true");
     try {
-      const length = Number.parseInt(numInput.value, 10);
       const data = await postJson("/api/generate", {
-        length,
+        length: Number.parseInt(numInput.value, 10),
         use_uppercase: document.getElementById("gen-upper").checked,
         use_lowercase: document.getElementById("gen-lower").checked,
         use_digits: document.getElementById("gen-digits").checked,
         use_symbols: document.getElementById("gen-symbols").checked,
         exclude_ambiguous: document.getElementById("gen-ambiguous").checked,
       });
-      genSecret.textContent = data.password;
-      genMeta.textContent = `Score: ${data.analysis.score}/100 (${data.analysis.strength}) · Crack time: ${data.analysis.crack_time_estimate}`;
-      genOutput.hidden = false;
+      secretEl.textContent = data.password;
+      metaEl.textContent = `Score: ${data.analysis.score}/100 (${data.analysis.strength}) · Crack time: ${data.analysis.crack_time_estimate}`;
+      output.hidden = false;
       announce(`Generated password with strength ${data.analysis.strength}.`);
     } catch (err) {
-      setError(genError, err.message);
+      setError(errorEl, err.message);
+    } finally {
+      submitBtn.disabled = false;
+      form.removeAttribute("aria-busy");
     }
   });
 
-  copyPwBtn.addEventListener("click", () => {
-    copyText(genSecret.textContent || "", copyPwBtn, "Password");
-  });
-
-  // Generate passphrase form
-  const phraseForm = document.getElementById("passphrase-form");
-  const phraseError = document.getElementById("passphrase-error");
-  const phraseOutput = document.getElementById("passphrase-output");
-  const phraseSecret = document.getElementById("generated-passphrase");
-  const phraseMeta = document.getElementById("passphrase-meta");
-  const copyPhraseBtn = document.getElementById("copy-passphrase-btn");
-
-  phraseForm.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    setError(phraseError, "");
-    try {
-      const numWords = Number.parseInt(document.getElementById("phrase-words").value, 10);
-      const separator = document.getElementById("phrase-separator").value;
-      const uniqueWords = document.getElementById("phrase-unique").checked;
-      const data = await postJson("/api/passphrase", {
-        num_words: numWords,
-        separator,
-        unique_words: uniqueWords,
-      });
-      phraseSecret.textContent = data.passphrase;
-      phraseMeta.textContent = `Score: ${data.analysis.score}/100 (${data.analysis.strength}) · Crack time: ${data.analysis.crack_time_estimate}`;
-      phraseOutput.hidden = false;
-      announce(`Generated passphrase with strength ${data.analysis.strength}.`);
-    } catch (err) {
-      setError(phraseError, err.message);
-    }
-  });
-
-  copyPhraseBtn.addEventListener("click", () => {
-    copyText(phraseSecret.textContent || "", copyPhraseBtn, "Passphrase");
+  copyBtn.addEventListener("click", () => {
+    copyText(secretEl.textContent || "", copyBtn, "Password");
   });
 }
 
-document.addEventListener("DOMContentLoaded", initApp);
+function initPassphrasePanel() {
+  const form = document.getElementById("passphrase-form");
+  const submitBtn = form.querySelector('button[type="submit"]');
+  const wordsInput = document.getElementById("phrase-words");
+  const sepInput = document.getElementById("phrase-separator");
+  const uniqueInput = document.getElementById("phrase-unique");
+  const errorEl = document.getElementById("passphrase-error");
+  const output = document.getElementById("passphrase-output");
+  const secretEl = document.getElementById("generated-passphrase");
+  const metaEl = document.getElementById("passphrase-meta");
+  const copyBtn = document.getElementById("copy-passphrase-btn");
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    setError(errorEl, "");
+    submitBtn.disabled = true;
+    form.setAttribute("aria-busy", "true");
+    try {
+      const data = await postJson("/api/passphrase", {
+        num_words: Number.parseInt(wordsInput.value, 10),
+        separator: sepInput.value,
+        unique_words: uniqueInput.checked,
+      });
+      secretEl.textContent = data.passphrase;
+      metaEl.textContent = `Score: ${data.analysis.score}/100 (${data.analysis.strength}) · Crack time: ${data.analysis.crack_time_estimate}`;
+      output.hidden = false;
+      announce(`Generated passphrase with strength ${data.analysis.strength}.`);
+    } catch (err) {
+      setError(errorEl, err.message);
+    } finally {
+      submitBtn.disabled = false;
+      form.removeAttribute("aria-busy");
+    }
+  });
+
+  copyBtn.addEventListener("click", () => {
+    copyText(secretEl.textContent || "", copyBtn, "Passphrase");
+  });
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  initTabs();
+  initCheckPanel();
+  initGeneratePanel();
+  initPassphrasePanel();
+});
