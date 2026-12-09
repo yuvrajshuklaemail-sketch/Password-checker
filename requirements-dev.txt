@@ -1,0 +1,2 @@
+# Optional development/testing dependencies (built-in unittest requires none).
+pytest>=8.0,<9.0
