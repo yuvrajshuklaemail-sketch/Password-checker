@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Analyze password strength with pool and Shannon entropy math, pattern detection, crack-time estimates, and generate cryptographically secure passwords and passphrases.">
+  <title>Password Strength Checker &amp; Generator</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <div>
+        <p class="eyebrow">Zero-Storage Security Toolkit</p>
+        <h1>Password Strength Checker &amp; Generator</h1>
+        <p class="subtitle">
+          Measure real pool &amp; Shannon entropy, detect weak patterns, estimate offline crack time,
+          and generate CSPRNG passwords or 256-word passphrases.
+        </p>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content" class="container">
+    <nav class="tab-bar" role="tablist" aria-label="Security tools">
+      <button
+        id="tab-check"
+        class="tab-btn"
+        type="button"
+        role="tab"
+        aria-selected="true"
+        aria-controls="panel-check"
+      >
+        Check Strength
+      </button>
+      <button
+        id="tab-generate"
+        class="tab-btn"
+        type="button"
+        role="tab"
+        aria-selected="false"
+        aria-controls="panel-generate"
+        tabindex="-1"
+      >
+        Generate Password
+      </button>
+      <button
+        id="tab-passphrase"
+        class="tab-btn"
+        type="button"
+        role="tab"
+        aria-selected="false"
+        aria-controls="panel-passphrase"
+        tabindex="-1"
+      >
+        Memorable Passphrase
+      </button>
+    </nav>
+
+    <!-- Panel 1: Check Password Strength -->
+    <section
+      id="panel-check"
+      class="card"
+      role="tabpanel"
+      aria-labelledby="tab-check"
+    >
+      <h2>Check Password Strength</h2>
+      <p class="section-hint">
+        Runs 100% locally in your browser — passwords never leave your device.
+      </p>
+
+      <form id="check-form" novalidate>
+        <div class="field-group">
+          <label for="password-input">Password to analyze</label>
+          <div class="input-row">
+            <input
+              id="password-input"
+              name="password"
+              type="password"
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck="false"
+              maxlength="4096"
+              aria-describedby="password-help check-error"
+              placeholder="Enter a password to evaluate..."
+              required
+            >
+            <button
+              id="toggle-visibility"
+              class="btn btn-secondary"
+              type="button"
+              aria-pressed="false"
+              aria-controls="password-input"
+            >
+              Show
+            </button>
+            <button class="btn btn-primary" type="submit">Analyze</button>
+          </div>
+          <p id="password-help" class="field-help">
+            Leading and trailing spaces are preserved during analysis.
+          </p>
+          <p id="check-error" class="error-text" role="alert" aria-live="assertive" hidden></p>
+        </div>
+      </form>
+
+      <div id="analysis-output" class="analysis-output" aria-live="polite" hidden>
+        <div class="score-header">
+          <div>
+            <span class="label-muted">Strength</span>
+            <p id="strength-badge" class="strength-badge"></p>
+          </div>
+          <div class="score-numeric">
+            <span class="label-muted">Score</span>
+            <p id="score-value" class="score-value">0 / 100</p>
+          </div>
+        </div>
+
+        <div
+          id="score-bar"
+          class="progress-track"
+          role="progressbar"
+          aria-label="Password strength score"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          aria-valuenow="0"
+        >
+          <div id="score-bar-fill" class="progress-fill"></div>
+        </div>
+
+        <dl class="metrics-grid">
+          <div class="metric-card">
+            <dt>Length</dt>
+            <dd id="metric-length">0 chars</dd>
+          </div>
+          <div class="metric-card">
+            <dt>Pool Entropy</dt>
+            <dd id="metric-entropy">0 bits</dd>
+          </div>
+          <div class="metric-card">
+            <dt>Shannon Entropy</dt>
+            <dd id="metric-shannon">0 bits</dd>
+          </div>
+          <div class="metric-card">
+            <dt>Offline Crack Time</dt>
+            <dd id="metric-crack-time">—</dd>
+          </div>
+        </dl>
+
+        <div class="details-grid">
+          <div>
+            <h3>Character Types</h3>
+            <ul id="char-type-list" class="status-list"></ul>
+          </div>
+          <div>
+            <h3>Issues Found</h3>
+            <ul id="issues-list" class="feedback-list"></ul>
+          </div>
+          <div>
+            <h3>Suggestions</h3>
+            <ul id="suggestions-list" class="feedback-list"></ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Panel 2: Generate Random Password -->
+    <section
+      id="panel-generate"
+      class="card"
+      role="tabpanel"
+      aria-labelledby="tab-generate"
+      hidden
+    >
+      <h2>Generate Cryptographically Secure Password</h2>
+      <p class="section-hint">
+        Uses the browser's Web Crypto CSPRNG (<code>crypto.getRandomValues</code>) with guaranteed class coverage and Fisher-Yates shuffle.
+      </p>
+
+      <form id="generate-form" novalidate>
+        <div class="field-group">
+          <label for="gen-length">Length (<span id="gen-length-readout">16</span> characters)</label>
+          <div class="range-row">
+            <input
+              id="gen-length"
+              name="length"
+              type="range"
+              min="4"
+              max="64"
+              value="16"
+            >
+            <input
+              id="gen-length-number"
+              type="number"
+              min="4"
+              max="1024"
+              value="16"
+              aria-label="Password length numeric value"
+            >
+          </div>
+        </div>
+
+        <fieldset class="checkbox-grid">
+          <legend>Character Classes</legend>
+          <label class="checkbox-item">
+            <input id="gen-upper" type="checkbox" checked>
+            <span>Uppercase (A–Z)</span>
+          </label>
+          <label class="checkbox-item">
+            <input id="gen-lower" type="checkbox" checked>
+            <span>Lowercase (a–z)</span>
+          </label>
+          <label class="checkbox-item">
+            <input id="gen-digits" type="checkbox" checked>
+            <span>Digits (0–9)</span>
+          </label>
+          <label class="checkbox-item">
+            <input id="gen-symbols" type="checkbox" checked>
+            <span>Symbols (!@#$...)</span>
+          </label>
+          <label class="checkbox-item">
+            <input id="gen-ambiguous" type="checkbox">
+            <span>Exclude ambiguous (0/O, 1/l/I)</span>
+          </label>
+        </fieldset>
+
+        <p id="generate-error" class="error-text" role="alert" aria-live="assertive" hidden></p>
+
+        <div class="action-row">
+          <button class="btn btn-primary" type="submit">Generate Password</button>
+        </div>
+      </form>
+
+      <div id="generated-output" class="generated-box" aria-live="polite" hidden>
+        <p class="label-muted">Generated Password (never saved)</p>
+        <div class="output-row">
+          <code id="generated-password" class="secret-display"></code>
+          <button id="copy-password-btn" class="btn btn-secondary" type="button">Copy</button>
+        </div>
+        <p id="generated-meta" class="meta-text"></p>
+      </div>
+    </section>
+
+    <!-- Panel 3: Generate Memorable Passphrase -->
+    <section
+      id="panel-passphrase"
+      class="card"
+      role="tabpanel"
+      aria-labelledby="tab-passphrase"
+      hidden
+    >
+      <h2>Generate Memorable Passphrase</h2>
+      <p class="section-hint">
+        XKCD-936 style passphrases sampled from 256 curated unambiguous words (8.0 bits/word).
+      </p>
+
+      <form id="passphrase-form" novalidate>
+        <div class="two-col">
+          <div class="field-group">
+            <label for="phrase-words">Number of words (3–32)</label>
+            <input id="phrase-words" name="num_words" type="number" min="3" max="32" value="4">
+          </div>
+          <div class="field-group">
+            <label for="phrase-separator">Separator (0–8 chars)</label>
+            <input id="phrase-separator" name="separator" type="text" maxlength="8" value="-">
+          </div>
+        </div>
+
+        <label class="checkbox-item standalone-check">
+          <input id="phrase-unique" type="checkbox" checked>
+          <span>Use distinct words without repeats</span>
+        </label>
+
+        <p id="passphrase-error" class="error-text" role="alert" aria-live="assertive" hidden></p>
+
+        <div class="action-row">
+          <button class="btn btn-primary" type="submit">Generate Passphrase</button>
+        </div>
+      </form>
+
+      <div id="passphrase-output" class="generated-box" aria-live="polite" hidden>
+        <p class="label-muted">Generated Passphrase (never saved)</p>
+        <div class="output-row">
+          <code id="generated-passphrase" class="secret-display"></code>
+          <button id="copy-passphrase-btn" class="btn btn-secondary" type="button">Copy</button>
+        </div>
+        <p id="passphrase-meta" class="meta-text"></p>
+      </div>
+    </section>
+
+    <p id="sr-status" class="sr-only" role="status" aria-live="polite"></p>
+  </main>
+
+  <footer class="site-footer container">
+    <p>
+      100% client-side security toolkit. No passwords are sent, stored, logged, or cached.
+    </p>
+  </footer>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>

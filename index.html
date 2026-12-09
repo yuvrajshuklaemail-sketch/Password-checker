@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="description" content="Analyze password strength with pool and Shannon entropy math, pattern detection, crack-time estimates, and generate cryptographically secure passwords and passphrases.">
   <title>Password Strength Checker &amp; Generator</title>
-  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to main content</a>
@@ -68,7 +68,7 @@
     >
       <h2>Check Password Strength</h2>
       <p class="section-hint">
-        Requests are sent with <code>Cache-Control: no-store</code> and are never logged or stored.
+        Runs 100% locally in your browser — passwords never leave your device.
       </p>
 
       <form id="check-form" novalidate>
@@ -175,7 +175,7 @@
     >
       <h2>Generate Cryptographically Secure Password</h2>
       <p class="section-hint">
-        Uses Python's <code>secrets</code> CSPRNG with guaranteed class coverage and Fisher-Yates shuffle.
+        Uses the browser's Web Crypto CSPRNG (<code>crypto.getRandomValues</code>) with guaranteed class coverage and Fisher-Yates shuffle.
       </p>
 
       <form id="generate-form" novalidate>
@@ -294,11 +294,10 @@
 
   <footer class="site-footer container">
     <p>
-      Powered by Python standard-library serverless functions on Vercel.
-      No passwords are stored, logged, or cached.
+      100% client-side security toolkit. No passwords are sent, stored, logged, or cached.
     </p>
   </footer>
 
-  <script src="/app.js" defer></script>
+  <script src="./app.js" defer></script>
 </body>
 </html>
