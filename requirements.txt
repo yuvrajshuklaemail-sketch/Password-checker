@@ -1,3 +1,0 @@
-# Zero runtime dependencies — both the CLI and Vercel Python serverless
-# functions use only the Python standard library.
-# For optional pytest support, see requirements-dev.txt.
